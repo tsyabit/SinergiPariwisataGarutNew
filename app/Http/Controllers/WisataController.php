@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Tiket;
 use App\Models\Wisata;
 use Illuminate\Http\Request;
 
@@ -11,23 +12,20 @@ class WisataController extends Controller
     {
         $query = Wisata::query();
 
-        if ($request->search) {
-            $query->where(function ($q) use ($request) {
-                $q->where('nama_wisata', 'like', '%' . $request->search . '%')
-                  ->orWhere('lokasi', 'like', '%' . $request->search . '%')
-                  ->orWhere('deskripsi', 'like', '%' . $request->search . '%');
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->whereLike('nama_wisata', "%{$search}%")
+                    ->orWhereLike('lokasi', "%{$search}%")
+                    ->orWhereLike('deskripsi', "%{$search}%");
             });
         }
 
-        if ($request->harga == 'murah') {
+        if ($request->harga === 'murah') {
             $query->where('harga_tiket', '<=', 25000);
-        }
-
-        if ($request->harga == 'sedang') {
+        } elseif ($request->harga === 'sedang') {
             $query->whereBetween('harga_tiket', [26000, 50000]);
-        }
-
-        if ($request->harga == 'mahal') {
+        } elseif ($request->harga === 'mahal') {
             $query->where('harga_tiket', '>', 50000);
         }
 
@@ -36,35 +34,77 @@ class WisataController extends Controller
         return view('wisata.index', compact('wisatas'));
     }
 
+    public function dashboard(Request $request)
+    {
+        $isAdmin = session('user_role') === 'admin';
+        $userId = (int) session('user_id');
+
+        $baseQuery = Wisata::query();
+        if (!$isAdmin) {
+            $baseQuery->where('wisatawan_id', $userId);
+        } else {
+            $baseQuery->with('wisatawan');
+        }
+
+        $query = clone $baseQuery;
+
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->whereLike('nama_wisata', "%{$search}%")
+                    ->orWhereLike('lokasi', "%{$search}%");
+            });
+        }
+
+        $wisatas = $query->latest()->get();
+        $totalWisata = (clone $baseQuery)->count();
+        $rataHarga = (int) round((clone $baseQuery)->avg('harga_tiket') ?? 0);
+
+        return view('role.pemilik-wisata', compact('wisatas', 'totalWisata', 'rataHarga', 'isAdmin'));
+    }
+
     public function store(Request $request)
     {
-        $request->validate([
-            'nama_wisata' => 'required',
-            'lokasi' => 'required',
-            'deskripsi' => 'required',
-            'harga_tiket' => 'required',
-            'gambar' => 'required|image',
+        $validated = $request->validate([
+            'nama_wisata' => 'required|string|max:255',
+            'lokasi' => 'required|string|max:255',
+            'deskripsi' => 'required|string',
+            'harga_tiket' => 'required|integer|min:0',
+            'gambar' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
         ]);
 
-        $file = $request->file('gambar');
-        $filename = time() . '_' . $file->getClientOriginalName();
-        $file->move(public_path('gambar_wisata'), $filename);
+        $gambar = null;
 
-        Wisata::create([
-            'nama_wisata' => $request->nama_wisata,
-            'lokasi' => $request->lokasi,
-            'deskripsi' => $request->deskripsi,
-            'harga_tiket' => $request->harga_tiket,
-            'gambar' => '/gambar_wisata/' . $filename,
+        if ($request->hasFile('gambar')) {
+            $gambar = $this->uploadGambar($request->file('gambar'));
+        }
+
+        $wisata = Wisata::create([
+            'wisatawan_id' => session('user_id'),
+            'nama_wisata' => $validated['nama_wisata'],
+            'lokasi' => $validated['lokasi'],
+            'deskripsi' => $validated['deskripsi'],
+            'harga_tiket' => $validated['harga_tiket'],
+            'gambar' => $gambar,
         ]);
 
-        return redirect('/pemilik-wisata')
-            ->with('success', 'Wisata berhasil ditambahkan.');
+        Tiket::create([
+            'nama_tiket' => $wisata->nama_wisata,
+            'lokasi' => $wisata->lokasi,
+            'harga' => $wisata->harga_tiket,
+            'stok' => 100,
+            'gambar' => $wisata->gambar,
+            'deskripsi' => $wisata->deskripsi,
+        ]);
+
+        return redirect()->route('pemilik-wisata.dashboard')
+            ->with('success', 'Destinasi wisata dan tiket berhasil ditambahkan.');
     }
 
     public function edit($id)
     {
         $wisata = Wisata::findOrFail($id);
+        $this->authorizeOwner($wisata);
 
         return view('role.edit-wisata', compact('wisata'));
     }
@@ -72,35 +112,97 @@ class WisataController extends Controller
     public function update(Request $request, $id)
     {
         $wisata = Wisata::findOrFail($id);
+        $this->authorizeOwner($wisata);
+
+        $validated = $request->validate([
+            'nama_wisata' => 'required|string|max:255',
+            'lokasi' => 'required|string|max:255',
+            'deskripsi' => 'required|string',
+            'harga_tiket' => 'required|integer|min:0',
+            'gambar' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+        ]);
+
+        $oldNama = $wisata->nama_wisata;
+        $oldLokasi = $wisata->lokasi;
 
         $data = [
-            'nama_wisata' => $request->nama_wisata,
-            'lokasi' => $request->lokasi,
-            'deskripsi' => $request->deskripsi,
-            'harga_tiket' => $request->harga_tiket,
+            'nama_wisata' => $validated['nama_wisata'],
+            'lokasi' => $validated['lokasi'],
+            'deskripsi' => $validated['deskripsi'],
+            'harga_tiket' => $validated['harga_tiket'],
         ];
 
         if ($request->hasFile('gambar')) {
-            $file = $request->file('gambar');
-            $filename = time() . '_' . $file->getClientOriginalName();
-            $file->move(public_path('gambar_wisata'), $filename);
-
-            $data['gambar'] = '/gambar_wisata/' . $filename;
+            $this->hapusGambar($wisata->gambar);
+            $data['gambar'] = $this->uploadGambar($request->file('gambar'));
         }
 
         $wisata->update($data);
 
-        return redirect('/wisata')
-            ->with('success', 'Wisata berhasil diupdate.');
+        Tiket::where('nama_tiket', $oldNama)
+            ->where('lokasi', $oldLokasi)
+            ->update([
+                'nama_tiket' => $wisata->nama_wisata,
+                'lokasi' => $wisata->lokasi,
+                'harga' => $wisata->harga_tiket,
+                'gambar' => $wisata->gambar,
+                'deskripsi' => $wisata->deskripsi,
+            ]);
+
+        return redirect()->route('pemilik-wisata.dashboard')
+            ->with('success', 'Destinasi wisata berhasil diperbarui.');
     }
 
     public function delete($id)
     {
         $wisata = Wisata::findOrFail($id);
+        $this->authorizeOwner($wisata);
+
+        $this->hapusGambar($wisata->gambar);
+
+        Tiket::where('nama_tiket', $wisata->nama_wisata)
+            ->where('lokasi', $wisata->lokasi)
+            ->delete();
 
         $wisata->delete();
 
-        return redirect('/wisata')
-            ->with('success', 'Wisata berhasil dihapus.');
+        return redirect()->route('pemilik-wisata.dashboard')
+            ->with('success', 'Destinasi wisata berhasil dihapus.');
+    }
+
+    private function authorizeOwner(Wisata $wisata): void
+    {
+        if (session('user_role') === 'admin') {
+            return;
+        }
+
+        abort_unless(
+            (int) $wisata->wisatawan_id === (int) session('user_id'),
+            403,
+            'Anda tidak berhak mengelola destinasi wisata milik pengelola lain.'
+        );
+    }
+
+    private function uploadGambar($file): string
+    {
+        $directory = public_path('gambar_wisata');
+        if (!is_dir($directory)) {
+            mkdir($directory, 0755, true);
+        }
+
+        $filename = time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $file->getClientOriginalName());
+        $file->move($directory, $filename);
+
+        return '/gambar_wisata/' . $filename;
+    }
+
+    private function hapusGambar(?string $path): void
+    {
+        if ($path && !str_starts_with($path, 'http')) {
+            $fullPath = public_path(ltrim($path, '/'));
+            if (is_file($fullPath)) {
+                @unlink($fullPath);
+            }
+        }
     }
 }

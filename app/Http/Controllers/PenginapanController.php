@@ -9,85 +9,160 @@ class PenginapanController extends Controller
 {
     public function index()
     {
-        $penginapans = Penginapan::all();
+        $penginapans = Penginapan::latest()->get();
 
         return view('penginapan.index', compact('penginapans'));
     }
 
+    public function dashboard(Request $request)
+    {
+        $isAdmin = session('user_role') === 'admin';
+        $userId = (int) session('user_id');
+
+        $baseQuery = Penginapan::query();
+        if (!$isAdmin) {
+            $baseQuery->where('wisatawan_id', $userId);
+        } else {
+            $baseQuery->with('wisatawan');
+        }
+
+        $query = clone $baseQuery;
+
+        if ($request->filled('search')) {
+            $search = $request->search;
+            $query->where(function ($q) use ($search) {
+                $q->whereLike('nama_penginapan', "%{$search}%")
+                    ->orWhereLike('lokasi', "%{$search}%");
+            });
+        }
+
+        $penginapans = $query->latest()->get();
+        $totalPenginapan = (clone $baseQuery)->count();
+        $rataHarga = (int) round((clone $baseQuery)->avg('harga_per_malam') ?? 0);
+
+        return view('role.pemilik-penginapan', compact('penginapans', 'totalPenginapan', 'rataHarga', 'isAdmin'));
+    }
+
     public function store(Request $request)
-{
-    $request->validate([
-        'nama_penginapan' => 'required',
-        'lokasi' => 'required',
-        'harga_per_malam' => 'required',
-        'fasilitas' => 'required',
-        'deskripsi' => 'required',
-        'gambar' => 'required|image',
-    ]);
+    {
+        $validated = $request->validate([
+            'jumlah_kamar_total' => 'required|integer|min:1|max:10000',
+            'nama_penginapan' => 'required|string|max:255',
+            'lokasi' => 'required|string|max:255',
+            'harga_per_malam' => 'required|integer|min:0',
+            'fasilitas' => 'required|string',
+            'deskripsi' => 'required|string',
+            'gambar' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+        ]);
 
-    $file = $request->file('gambar');
+        $gambar = null;
+        if ($request->hasFile('gambar')) {
+            $gambar = $this->uploadGambar($request->file('gambar'));
+        }
 
-    $filename = time() . '_' . $file->getClientOriginalName();
+        Penginapan::create([
+            'wisatawan_id' => session('user_id'),
+            'jumlah_kamar_total' => $validated['jumlah_kamar_total'],
+            'nama_penginapan' => $validated['nama_penginapan'],
+            'lokasi' => $validated['lokasi'],
+            'harga_per_malam' => $validated['harga_per_malam'],
+            'fasilitas' => $validated['fasilitas'],
+            'deskripsi' => $validated['deskripsi'],
+            'gambar' => $gambar,
+        ]);
 
-    $file->move(public_path('gambar_penginapan'), $filename);
-
-    Penginapan::create([
-        'nama_penginapan' => $request->nama_penginapan,
-        'lokasi' => $request->lokasi,
-        'harga_per_malam' => $request->harga_per_malam,
-        'fasilitas' => $request->fasilitas,
-        'deskripsi' => $request->deskripsi,
-        'gambar' => '/gambar_penginapan/' . $filename,
-    ]);
-
-    return redirect('/pemilik-penginapan')
-        ->with('success', 'Penginapan berhasil ditambahkan.');
+        return redirect()->route('pemilik-penginapan.dashboard')
+            ->with('success', 'Penginapan berhasil ditambahkan.');
     }
 
     public function edit($id)
-{
-    $penginapan = Penginapan::findOrFail($id);
+    {
+        $penginapan = Penginapan::findOrFail($id);
+        $this->authorizeOwner($penginapan);
 
-    return view('role.edit-penginapan', compact('penginapan'));
-}
-
-public function update(Request $request, $id)
-{
-    $penginapan = Penginapan::findOrFail($id);
-
-    $data = [
-        'nama_penginapan' => $request->nama_penginapan,
-        'lokasi' => $request->lokasi,
-        'harga_per_malam' => $request->harga_per_malam,
-        'fasilitas' => $request->fasilitas,
-        'deskripsi' => $request->deskripsi,
-    ];
-
-    if ($request->hasFile('gambar')) {
-
-        $file = $request->file('gambar');
-
-        $filename = time().'_'.$file->getClientOriginalName();
-
-        $file->move(public_path('gambar_penginapan'), $filename);
-
-        $data['gambar'] = '/gambar_penginapan/'.$filename;
+        return view('role.edit-penginapan', compact('penginapan'));
     }
 
-    $penginapan->update($data);
+    public function update(Request $request, $id)
+    {
+        $penginapan = Penginapan::findOrFail($id);
+        $this->authorizeOwner($penginapan);
 
-    return redirect('/penginapan')
-        ->with('success', 'Penginapan berhasil diupdate.');
-}
+        $validated = $request->validate([
+            'jumlah_kamar_total' => 'required|integer|min:1|max:10000',
+            'nama_penginapan' => 'required|string|max:255',
+            'lokasi' => 'required|string|max:255',
+            'harga_per_malam' => 'required|integer|min:0',
+            'fasilitas' => 'required|string',
+            'deskripsi' => 'required|string',
+            'gambar' => 'nullable|image|mimes:jpg,jpeg,png,webp|max:2048',
+        ]);
 
-public function delete($id)
-{
-    $penginapan = Penginapan::findOrFail($id);
+        $data = [
+            'jumlah_kamar_total' => $validated['jumlah_kamar_total'],
+            'nama_penginapan' => $validated['nama_penginapan'],
+            'lokasi' => $validated['lokasi'],
+            'harga_per_malam' => $validated['harga_per_malam'],
+            'fasilitas' => $validated['fasilitas'],
+            'deskripsi' => $validated['deskripsi'],
+        ];
 
-    $penginapan->delete();
+        if ($request->hasFile('gambar')) {
+            $this->hapusGambar($penginapan->gambar);
+            $data['gambar'] = $this->uploadGambar($request->file('gambar'));
+        }
 
-    return redirect('/penginapan')
-        ->with('success', 'Penginapan berhasil dihapus.');
-}
+        $penginapan->update($data);
 
+        return redirect()->route('pemilik-penginapan.dashboard')
+            ->with('success', 'Penginapan berhasil diperbarui.');
+    }
+
+    public function delete($id)
+    {
+        $penginapan = Penginapan::findOrFail($id);
+        $this->authorizeOwner($penginapan);
+
+        $this->hapusGambar($penginapan->gambar);
+        $penginapan->delete();
+
+        return redirect()->route('pemilik-penginapan.dashboard')
+            ->with('success', 'Penginapan berhasil dihapus.');
+    }
+
+    private function authorizeOwner(Penginapan $penginapan): void
+    {
+        if (session('user_role') === 'admin') {
+            return;
+        }
+
+        abort_unless(
+            (int) $penginapan->wisatawan_id === (int) session('user_id'),
+            403,
+            'Anda tidak berhak mengelola penginapan milik pengelola lain.'
+        );
+    }
+
+    private function uploadGambar($file): string
+    {
+        $directory = public_path('gambar_penginapan');
+        if (!is_dir($directory)) {
+            mkdir($directory, 0755, true);
+        }
+
+        $filename = time() . '_' . preg_replace('/[^A-Za-z0-9._-]/', '_', $file->getClientOriginalName());
+        $file->move($directory, $filename);
+
+        return '/gambar_penginapan/' . $filename;
+    }
+
+    private function hapusGambar(?string $path): void
+    {
+        if ($path && !str_starts_with($path, 'http')) {
+            $fullPath = public_path(ltrim($path, '/'));
+            if (is_file($fullPath)) {
+                @unlink($fullPath);
+            }
+        }
+    }
 }

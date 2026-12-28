@@ -12,9 +12,14 @@ class Pemesanan extends Model
         'nama_pemesan',
         'email',
         'jumlah_tiket',
+        'tanggal_kunjungan',
         'total_harga',
         'status_pembayaran',
         'bukti_pembayaran',
+    ];
+
+    protected $casts = [
+        'tanggal_kunjungan' => 'date',
     ];
 
     public function tiket()

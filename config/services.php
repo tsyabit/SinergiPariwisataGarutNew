@@ -35,4 +35,11 @@ return [
         ],
     ],
 
+
+
+    'sentiment' => [
+        'url' => env('SENTIMENT_SERVICE_URL', 'http://127.0.0.1:8001'),
+        'token' => env('SENTIMENT_SERVICE_TOKEN'),
+        'artifact_path' => env('SENTIMENT_MODEL_PATH', 'ml-service/artifacts/model.joblib'),
+    ],
 ];

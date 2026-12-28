@@ -22,3 +22,24 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+/ml-service/.venv
+/ml-service/__pycache__
+/ml-service/data/reviews.csv
+/ml-service/artifacts/*.joblib
+/ml-service/artifacts/metadata.json
+
+# Local deployment credentials and runtime data
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+/database/*.sqlite*
+/database/*.sql
+/public/bukti*/
+/storage/framework/lsp-*.php
+/bootstrap/cache/*.php

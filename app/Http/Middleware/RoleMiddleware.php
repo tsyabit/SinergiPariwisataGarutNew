@@ -8,13 +8,13 @@ use Symfony\Component\HttpFoundation\Response;
 
 class RoleMiddleware
 {
-    public function handle(Request $request, Closure $next, string $role): Response
+    public function handle(Request $request, Closure $next, string ...$roles): Response
     {
-        if (session('user_role') != $role) {
+        $userRole = session('user_role');
 
-            return redirect('/login')
-                ->with('error', 'Akses ditolak.');
-
+        if (!$userRole || !in_array($userRole, $roles, true)) {
+            return redirect()->route('login')
+                ->with('error', 'Akses ditolak. Silakan login dengan akun yang sesuai.');
         }
 
         return $next($request);
